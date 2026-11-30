@@ -178,7 +178,7 @@ h2{font-size:16px;margin:0 0 6px}p.h{color:var(--mut);margin:0 0 6px;font-size:1
       <label>Note (who it is for, optional)</label><input id="kNote" placeholder="e.g. Rahim, paid 50 tk">
       <button class="p" id="btnKMake">Create keys</button>
       <div id="kNew"></div>
-      <p class="h">A key works once, on one phone. After use it cannot be used again. Reinstalling or clearing data needs a new key.</p>
+      <p class="h">A key works once, on one phone. Reinstalling or clearing data needs a new key. When a key's time ends it is removed automatically (every night).</p>
     </div>
     <div class="card"><h2>Latest keys</h2><div id="kList"><small>Loading…</small></div></div>
   </section>
@@ -344,20 +344,47 @@ async function loadKeys(){
   $("kReq").checked=cfg.key_required===true||cfg.key_required==="true";
   const box=$("kList");box.textContent="Loading…";
   try{
-    const rows=await sb("GET","access_keys?select=code,days,note,status,device,used_at,expires_at,created_at&order=created_at.desc&limit=200")||[];
+    const rows=await sb("GET","access_keys?select=code,days,note,status,device,uid,used_at,expires_at,created_at&order=created_at.desc&limit=300")||[];
     box.textContent="";
     if(!rows.length){box.appendChild(el("small","No keys yet"));return}
+    const ids=[...new Set(rows.filter(r=>r.uid).map(r=>r.uid))];
+    let pf={},us={};
+    if(ids.length){
+      const inl="in.("+ids.map(x=>'"'+String(x).replace(/"/g,"")+'"').join(",")+")";
+      try{(await sb("GET","profiles?uid="+encodeURIComponent(inl)+"&select=uid,app_id,email")||[]).forEach(x=>pf[x.uid]=x)}catch(e){}
+      try{(await sb("GET","usage?uid="+encodeURIComponent(inl)+"&select=uid,device,android,country,lang,version_name,last_seen")||[]).forEach(x=>us[x.uid]=x)}catch(e){}
+    }
+    const bar=el("div");
+    const all=el("button","Delete all keys");all.onclick=async()=>{
+      if(!confirm("Delete ALL keys? Every key that is in use stops working at once, and those phones are locked."))return;
+      try{await sb("DELETE","access_keys?code=not.is.null",null,"return=minimal");await log("key_delete_all","all");loadKeys()}catch(e){toast("Failed: "+e.message)}
+    };
+    bar.appendChild(all);box.appendChild(bar);
     rows.forEach(r=>{
       const d=el("div",null,"item");
-      const live=r.status==="used"&&Number(r.expires_at)>Date.now();
-      const st=r.status==="new"?"unused":r.status==="revoked"?"taken back":(live?"in use":"expired");
-      d.appendChild(el("b",showKey(r.code)));
-      d.appendChild(el("div",r.days+" days · "+st+(r.note?" · "+r.note:"")));
-      if(r.status==="used"||r.status==="revoked")d.appendChild(el("small","Used "+fmt(r.used_at)+" · ends "+fmt(r.expires_at)+" · phone "+String(r.device||"").slice(0,8)));
+      const exp=Number(r.expires_at)||0;
+      const live=r.status==="used"&&exp>Date.now();
+      const st=r.status==="new"?"unused":(live?"in use":"ended");
+      const h=el("div");h.appendChild(el("b",showKey(r.code)+" "));
+      h.appendChild(el("span",st+(live?" · "+leftTxt(exp-Date.now())+" left":""),live?"pill ok":"pill"));
+      d.appendChild(h);
+      d.appendChild(el("div",r.days+" days"+(r.note?" · "+r.note:"")));
+      if(r.status!=="new"){
+        d.appendChild(el("small","Started "+fmt(r.used_at)+" · ends "+fmt(exp)));
+        const p=pf[r.uid],u=us[r.uid];
+        if(r.uid){
+          const info=[];
+          if(p){info.push("ID "+p.app_id);if(p.email)info.push(p.email)}
+          if(u){if(u.device)info.push(u.device);if(u.android)info.push("Android "+u.android);if(u.country)info.push(u.country);if(u.version_name)info.push("v"+u.version_name);if(u.last_seen)info.push("last seen "+fmt(u.last_seen))}
+          d.appendChild(el("div",info.length?info.join(" · "):"User: "+r.uid));
+        }else d.appendChild(el("div","User not known yet (shows after the person logs in)"));
+      }
       const cp=el("button","Copy");cp.onclick=()=>{navigator.clipboard.writeText(showKey(r.code));toast("Copied")};
       d.appendChild(cp);
-      if(r.status==="new"){const x=el("button","Delete");x.onclick=async()=>{if(!confirm("Delete this unused key?"))return;try{await sb("DELETE","access_keys?code=eq."+r.code,null,"return=minimal");await log("key_delete",r.code.slice(0,4));loadKeys()}catch(e){toast("Failed: "+e.message)}};d.appendChild(x)}
-      if(r.status==="used"&&live){const x=el("button","Take back");x.onclick=async()=>{if(!confirm("Take this key back? That phone will be locked at its next check."))return;try{await sb("PATCH","access_keys?code=eq."+r.code,{status:"revoked"},"return=minimal");await log("key_revoke",r.code.slice(0,4));loadKeys()}catch(e){toast("Failed: "+e.message)}};d.appendChild(x)}
+      const x=el("button",r.status==="new"?"Delete":"Delete (stops it)");x.onclick=async()=>{
+        if(!confirm(r.status==="new"?"Delete this unused key?":"Delete this key? That phone is locked at its next check."))return;
+        try{await sb("DELETE","access_keys?code=eq."+r.code,null,"return=minimal");await log("key_delete",r.code.slice(0,4));loadKeys()}catch(e){toast("Failed: "+e.message)}
+      };d.appendChild(x);
       box.appendChild(d);
     });
   }catch(e){box.textContent="Failed: "+e.message}
