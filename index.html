@@ -162,6 +162,27 @@ h2{font-size:16px;margin:0 0 6px}p.h{color:var(--mut);margin:0 0 6px;font-size:1
     </div>
   </section>
 
+  <section id="t-ky" class="hide">
+    <div class="card">
+      <h2>App keys</h2>
+      <div class="sw"><span>Key required to open the app<br><small class="pill">on = everyone (except you) must enter a key. Turn on only when you are ready.</small></span><input type="checkbox" id="kReq"></div>
+      <button class="p" id="btnKReq">Save</button>
+    </div>
+    <div class="card">
+      <h2>Make keys</h2>
+      <div class="row">
+        <div><label>Days</label><select id="kDays"><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option><option value="0">Custom</option></select></div>
+        <div><label>Custom days</label><input id="kCustom" type="number" min="1" max="3650" placeholder="e.g. 7"></div>
+        <div><label>How many</label><input id="kCount" type="number" min="1" max="20" value="1"></div>
+      </div>
+      <label>Note (who it is for, optional)</label><input id="kNote" placeholder="e.g. Rahim, paid 50 tk">
+      <button class="p" id="btnKMake">Create keys</button>
+      <div id="kNew"></div>
+      <p class="h">A key works once, on one phone. After use it cannot be used again. Reinstalling or clearing data needs a new key.</p>
+    </div>
+    <div class="card"><h2>Latest keys</h2><div id="kList"><small>Loading…</small></div></div>
+  </section>
+
   <section id="t-lg" class="hide">
     <div class="card"><h2>Admin activity</h2><div id="logList"><small>Loading…</small></div></div>
   </section>
@@ -306,14 +327,62 @@ function dtToMs(v){return v?new Date(v).getTime():0}
 function msToDt(ms){const n=Number(ms);if(!n)return"";const d=new Date(n);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16)}
 
 // ---------- tabs ----------
-const tabs=[["dash","Dashboard"],["upd","Updates"],["mt","Maintenance"],["nt","Notices"],["ln","Download link"],["fb","Feedback"],["us","Users"],["pr","Premium"],["lg","Activity"]];
+const tabs=[["dash","Dashboard"],["upd","Updates"],["mt","Maintenance"],["nt","Notices"],["ln","Download link"],["fb","Feedback"],["us","Users"],["pr","Premium"],["ky","Keys"],["lg","Activity"]];
 const nav=$("nav");
 tabs.forEach(([k,n])=>{const b=el("button",n);b.dataset.k=k;b.onclick=()=>show(k);nav.appendChild(b)});
 function show(k){
   tabs.forEach(([x])=>$("t-"+x).classList.toggle("hide",x!==k));
   [...nav.children].forEach(b=>b.classList.toggle("on",b.dataset.k===k));
-  if(k==="dash")loadDash();if(k==="upd")loadVersions();if(k==="nt")loadNotices();if(k==="lg")loadLog();if(k==="fb")loadFeedback();if(k==="us")loadUsers();if(k==="pr")loadPro();
+  if(k==="dash")loadDash();if(k==="upd")loadVersions();if(k==="nt")loadNotices();if(k==="lg")loadLog();if(k==="fb")loadFeedback();if(k==="us")loadUsers();if(k==="pr")loadPro();if(k==="ky")loadKeys();
 }
+
+// ---------- keys ----------
+const KALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function newKeyCode(){const a=new Uint32Array(16);crypto.getRandomValues(a);let c="";for(let i=0;i<16;i++)c+=KALPHA[a[i]%32];return c}
+function showKey(c){return c.replace(/(.{4})(?=.)/g,"$1-")}
+async function loadKeys(){
+  $("kReq").checked=cfg.key_required===true||cfg.key_required==="true";
+  const box=$("kList");box.textContent="Loading…";
+  try{
+    const rows=await sb("GET","access_keys?select=code,days,note,status,device,used_at,expires_at,created_at&order=created_at.desc&limit=200")||[];
+    box.textContent="";
+    if(!rows.length){box.appendChild(el("small","No keys yet"));return}
+    rows.forEach(r=>{
+      const d=el("div",null,"item");
+      const live=r.status==="used"&&Number(r.expires_at)>Date.now();
+      const st=r.status==="new"?"unused":r.status==="revoked"?"taken back":(live?"in use":"expired");
+      d.appendChild(el("b",showKey(r.code)));
+      d.appendChild(el("div",r.days+" days · "+st+(r.note?" · "+r.note:"")));
+      if(r.status==="used"||r.status==="revoked")d.appendChild(el("small","Used "+fmt(r.used_at)+" · ends "+fmt(r.expires_at)+" · phone "+String(r.device||"").slice(0,8)));
+      const cp=el("button","Copy");cp.onclick=()=>{navigator.clipboard.writeText(showKey(r.code));toast("Copied")};
+      d.appendChild(cp);
+      if(r.status==="new"){const x=el("button","Delete");x.onclick=async()=>{if(!confirm("Delete this unused key?"))return;try{await sb("DELETE","access_keys?code=eq."+r.code,null,"return=minimal");await log("key_delete",r.code.slice(0,4));loadKeys()}catch(e){toast("Failed: "+e.message)}};d.appendChild(x)}
+      if(r.status==="used"&&live){const x=el("button","Take back");x.onclick=async()=>{if(!confirm("Take this key back? That phone will be locked at its next check."))return;try{await sb("PATCH","access_keys?code=eq."+r.code,{status:"revoked"},"return=minimal");await log("key_revoke",r.code.slice(0,4));loadKeys()}catch(e){toast("Failed: "+e.message)}};d.appendChild(x)}
+      box.appendChild(d);
+    });
+  }catch(e){box.textContent="Failed: "+e.message}
+}
+$("btnKReq").onclick=async()=>{
+  const on=$("kReq").checked;
+  if(on&&!confirm("Turn ON? From now every user except you must enter a key to open Nova."))return;
+  try{await saveCfg({key_required:on},"key_required",on?"on":"off");toast("Saved")}catch(e){toast("Failed: "+(e.code||e.message))}
+};
+$("btnKMake").onclick=async()=>{
+  let days=Number($("kDays").value);if(!days)days=Number($("kCustom").value);
+  const n=Math.max(1,Math.min(20,Number($("kCount").value)||1));
+  if(!(days>=1&&days<=3650)){toast("Enter days (1-3650)");return}
+  const note=$("kNote").value.trim().slice(0,80);
+  const rows=[];for(let i=0;i<n;i++)rows.push({code:newKeyCode(),days,note});
+  try{
+    await sb("POST","access_keys",rows,"return=minimal");
+    await log("key_create",n+" x "+days+" days");
+    const box=$("kNew");box.textContent="";
+    const txt=rows.map(r=>showKey(r.code)).join("\n");
+    const ta=el("textarea",txt);ta.readOnly=true;ta.rows=Math.min(8,n+1);box.appendChild(ta);
+    const cp=el("button","Copy all");cp.onclick=()=>{navigator.clipboard.writeText(txt);toast("Copied")};box.appendChild(cp);
+    loadKeys();
+  }catch(e){toast("Failed: "+e.message)}
+};
 
 // ---------- auth ----------
 $("btnLogin").onclick=async()=>{
