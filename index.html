@@ -959,9 +959,30 @@ async function loadPro(){
     });
     const h2=el("h3","Free trial running now: "+trials.length+" · trials used in all: "+trialAll);h2.style.margin="18px 0 8px";box.appendChild(h2);
     if(!trials.length)box.appendChild(el("small","No free trial is running right now."));
+    const picked=new Set();
+    if(trials.length){
+      const bar=el("div");bar.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0";
+      const all=el("button","Select all","s");
+      const cut=el("button","Take away selected trials","d");
+      const cnt=el("small","0 selected");
+      const upd=()=>{cnt.textContent=picked.size+" selected"};
+      all.onclick=()=>{const on=picked.size<trials.length;picked.clear();if(on)trials.forEach(x=>picked.add(x.uid));box.querySelectorAll("input.trp").forEach(c=>c.checked=on);upd()};
+      cut.onclick=async()=>{
+        if(!picked.size){toast("Select someone first");return}
+        if(!confirm("End the free trial of "+picked.size+" people now? They keep their account and real Pro (if any). Their trial counts as used."))return;
+        try{
+          const ids=[...picked].map(x=>'"'+String(x).replace(/"/g,"")+'"').join(",");
+          await sb("PATCH","trial?uid="+encodeURIComponent("in.("+ids+")"),{started_at:Date.now()-90000000},"return=minimal");
+          await log("trial_cut",picked.size+" people");toast("Trials ended");loadPro();
+        }catch(e){toast("Failed: "+(e.code||e.message))}
+      };
+      bar.append(all,cut,cnt);box.appendChild(bar);
+    }
     trials.forEach(x=>{
       const p=prof[x.uid]||{},i=el("div",null,"item");
-      i.appendChild(el("b",p.email||x.uid));i.appendChild(el("br"));
+      const cb=el("input");cb.type="checkbox";cb.className="trp";cb.onchange=()=>{if(cb.checked)picked.add(x.uid);else picked.delete(x.uid);cnt.textContent=picked.size+" selected"};
+      i.appendChild(cb);
+      i.appendChild(el("b"," "+(p.email||x.uid)));i.appendChild(el("br"));
       const idl=el("span","ID: "+(p.appId||"?"));idl.style.cssText="user-select:all;font-weight:600";i.appendChild(idl);i.appendChild(el("br"));
       i.appendChild(el("small","Free trial · "+leftTxt(x.end-Date.now())+" left · started "+fmt(x.start)+" · ends "+fmt(x.end)));
       box.appendChild(i);
