@@ -183,6 +183,24 @@ h2{font-size:16px;margin:0 0 6px}p.h{color:var(--mut);margin:0 0 6px;font-size:1
     <div class="card"><h2>Latest keys</h2><div id="kList"><small>Loading…</small></div></div>
   </section>
 
+  <section id="t-bk" class="hide">
+    <div class="card">
+      <h2>Backup</h2>
+      <p class="h">Saves everything from the server in one file: user IDs, Pro time, free trials, bans, keys and their history, notices, versions, feedback, settings and activity. Keep the file safe (it has user emails). Do it now and then, and always before changing the server.</p>
+      <button class="p" id="btnBk">Download backup</button>
+      <small id="bkSay"></small>
+    </div>
+    <div class="card">
+      <h2>Restore (new server)</h2>
+      <p class="h">For a new Supabase project. First run the 3 setup SQL files there, add Firebase as Third-Party Auth, and make the admin Gmail admin. Then choose the backup file here. Leave the address and key empty to restore into the current server. Only the public publishable key is needed, never the secret key.</p>
+      <label>New server address (https://….supabase.co)</label><input id="rsUrl" placeholder="https://xxxx.supabase.co">
+      <label>New publishable key (sb_publishable_…)</label><input id="rsKey" placeholder="sb_publishable_…">
+      <label>Backup file</label><input id="rsFile" type="file" accept=".json,application/json">
+      <button class="p" id="btnRs">Restore</button>
+      <small id="rsSay"></small>
+    </div>
+  </section>
+
   <section id="t-lg" class="hide">
     <div class="card"><h2>Admin activity</h2><div id="logList"><small>Loading…</small></div></div>
   </section>
@@ -327,7 +345,7 @@ function dtToMs(v){return v?new Date(v).getTime():0}
 function msToDt(ms){const n=Number(ms);if(!n)return"";const d=new Date(n);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16)}
 
 // ---------- tabs ----------
-const tabs=[["dash","Dashboard"],["upd","Updates"],["mt","Maintenance"],["nt","Notices"],["ln","Download link"],["fb","Feedback"],["us","Users"],["pr","Premium"],["ky","Keys"],["lg","Activity"]];
+const tabs=[["dash","Dashboard"],["upd","Updates"],["mt","Maintenance"],["nt","Notices"],["ln","Download link"],["fb","Feedback"],["us","Users"],["pr","Premium"],["ky","Keys"],["lg","Activity"],["bk","Backup"]];
 const nav=$("nav");
 tabs.forEach(([k,n])=>{const b=el("button",n);b.dataset.k=k;b.onclick=()=>show(k);nav.appendChild(b)});
 function show(k){
@@ -335,6 +353,48 @@ function show(k){
   [...nav.children].forEach(b=>b.classList.toggle("on",b.dataset.k===k));
   if(k==="dash")loadDash();if(k==="upd")loadVersions();if(k==="nt")loadNotices();if(k==="lg")loadLog();if(k==="fb")loadFeedback();if(k==="us")loadUsers();if(k==="pr")loadPro();if(k==="ky")loadKeys();
 }
+
+// ---------- backup / restore ----------
+const BK=[["config","key"],["profiles","uid"],["pro","uid"],["trial","uid"],["trial_devices","device"],["trial_emails","email"],["bans","uid"],["usage","uid"],["access_keys","code"],["notices","id"],["versions","id"],["feedback","uid"],["admin_log","id"]];
+$("btnBk").onclick=async()=>{
+  const say=$("bkSay");$("btnBk").disabled=true;
+  try{
+    const out={app:"nova-ai",at:Date.now(),tables:{}};
+    for(const [t] of BK){say.textContent="Reading "+t+"…";out.tables[t]=await sbPage(t+"?select=*")}
+    const blob=new Blob([JSON.stringify(out)],{type:"application/json"});
+    const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+    a.download="nova-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();
+    say.textContent="Done: "+BK.map(([t])=>t+" "+out.tables[t].length).join(" · ");
+    try{await log("backup","download")}catch(e){}
+  }catch(e){say.textContent="Failed: "+e.message}
+  $("btnBk").disabled=false;
+};
+$("btnRs").onclick=async()=>{
+  const say=$("rsSay");
+  const fl=$("rsFile").files[0];if(!fl){toast("Choose the backup file");return}
+  let base=$("rsUrl").value.trim().replace(/\/+$/,""),key=$("rsKey").value.trim();
+  if(!base)base=SB_URL.replace(/\/rest\/v1\/$/,"");
+  if(!key)key=SB_KEY;
+  if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(base)){toast("The server address looks wrong");return}
+  if(key.indexOf("sb_secret")===0||key.split(".").length===3){toast("Use only the publishable key");return}
+  if(!confirm("Restore the backup into\n"+base+"\nExisting rows with the same ID are updated. Nothing is deleted."))return;
+  $("btnRs").disabled=true;
+  try{
+    const d=JSON.parse(await fl.text());
+    if(!d||d.app!=="nova-ai"||!d.tables)throw new Error("This is not a Nova backup file");
+    for(const [t,pk] of BK){
+      const rows=d.tables[t]||[];
+      for(let i=0;i<rows.length;i+=300){
+        say.textContent="Restoring "+t+" "+Math.min(i+300,rows.length)+"/"+rows.length+"…";
+        const tok=await auth.currentUser.getIdToken();
+        const r=await fetch(base+"/rest/v1/"+t+"?on_conflict="+pk,{method:"POST",headers:{apikey:key,Authorization:"Bearer "+tok,"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(rows.slice(i,i+300))});
+        if(!r.ok){let x="";try{x=await r.text()}catch(e){}throw new Error(t+": "+r.status+" "+x.slice(0,150))}
+      }
+    }
+    say.textContent="Restore finished: "+BK.map(([t])=>t+" "+(d.tables[t]||[]).length).join(" · ");
+  }catch(e){say.textContent="Failed: "+e.message}
+  $("btnRs").disabled=false;
+};
 
 // ---------- keys ----------
 const KALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
