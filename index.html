@@ -787,16 +787,27 @@ async function takePro(uid,email,appId){
 let proCopied=true; // old Firebase Pro list was already copied; no Firebase reads here any more
 async function drawFound(p){
   const box=$("prFound");box.replaceChildren();
-  let until=0,sbFound=false;
-  try{const r=await sb("GET","pro?uid=eq."+encodeURIComponent(p.uid)+"&select=until_ms");if(r&&r.length){until=Number(r[0].until_ms)||0;sbFound=true}}catch(e){console.log(e)}
+  let until=0,sbFound=false,proPlan="";
+  try{const r=await sb("GET","pro?uid=eq."+encodeURIComponent(p.uid)+"&select=until_ms,plan");if(r&&r.length){until=Number(r[0].until_ms)||0;proPlan=r[0].plan||"";sbFound=true}}catch(e){console.log(e)}
   if(!sbFound){try{const pd=await getDoc(doc(db,"pro",p.uid));if(pd.exists())until=Number(pd.data().until)||0}catch(e){console.log(e)}}
-  let td;try{td=await getDoc(doc(db,"trial",p.uid))}catch(e){td={exists:()=>false,data:()=>({})}}
+  // Free trial record (Supabase). If this account has none, check whether its Gmail was already used by another account.
+  let trRow=null,trMail=null,trWhy="";
+  try{const r=await sb("GET","trial?uid=eq."+encodeURIComponent(p.uid)+"&select=uid,device,started_at");if(r&&r.length)trRow=r[0]}catch(e){console.log(e);trWhy="Could not read the trial record."}
+  const em=String(p.email||"").toLowerCase(),at=em.indexOf("@"),dom=at>0?em.slice(at+1):"";
+  const canon=dom==="gmail.com"||dom==="googlemail.com"?em.slice(0,at).split("+")[0].replace(/\./g,"")+"@gmail.com":em;
+  if(!trRow&&!trWhy){
+    if(dom!=="gmail.com"&&dom!=="googlemail.com")trWhy="No trial: this is not a Gmail account (only Gmail gets the free trial).";
+    else{try{const r=await sb("GET","trial_emails?email=eq."+encodeURIComponent(canon)+"&select=email,uid");if(r&&r.length){trMail=r[0];trWhy="No trial: this Gmail (dots and + ignored) was already used by another account ("+String(r[0].uid).slice(0,8)+"…)."}}catch(e){console.log(e)}
+      if(!trMail)trWhy="No trial record. Either this phone already had a trial (one per phone), or the account has not opened the new app yet."}
+  }
   const active=until>Date.now();
   const c=el("div",null,"item");
   c.appendChild(el("b",p.email));c.appendChild(el("br"));
   const idl=el("span","ID: "+p.appId);idl.style.cssText="user-select:all;font-weight:600";c.appendChild(idl);c.appendChild(el("br"));
   c.appendChild(el("small",active?"Pro now · "+leftTxt(until-Date.now())+" left · ends "+fmt(until):"No Pro right now"));
-  if(td.exists())c.appendChild(el("div","Free trial was used ("+(td.data().startedAt&&td.data().startedAt.toDate?fmt(td.data().startedAt.toDate().getTime()):"")+")","h"));
+  if(trRow){const ts=Number(trRow.started_at)||0,te=ts+86400000;c.appendChild(el("div","Free trial: "+(te>Date.now()?"running, "+leftTxt(te-Date.now())+" left":"ENDED")+" · started "+fmt(ts)+" · ends "+fmt(te),"h"))}
+  else c.appendChild(el("div",trWhy,"h"));
+  if(!active&&until>0)c.appendChild(el("div",(proPlan==="taken"?"Pro was taken away":"Pro ENDED ("+proPlan+")")+" · last end "+fmt(until),"h"));
   const row=el("div","","row");
   const sel=el("select");
   [["30","1 month (30 days)"],["90","3 months (90 days)"],["180","6 months (180 days)"],["365","1 year (365 days)"],["custom","Custom days…"]].forEach(([v,t])=>{const o=el("option",t);o.value=v;sel.appendChild(o)});
@@ -827,15 +838,15 @@ async function drawFound(p){
     };
     c.appendChild(take);
   }
-  if(td.exists()){
+  if(trRow||trMail){
     const rs=el("button","Reset free trial","s");
     rs.onclick=async()=>{
       if(!confirm("Let this person get the 24 hour free trial again?\n"+p.email))return;
       try{
-        const dev=td.data().device,loc=String(p.email).toLowerCase().split("@")[0].split("+")[0].replace(/\./g,"");
-        await deleteDoc(doc(db,"trial",p.uid));
-        if(dev)await deleteDoc(doc(db,"trialDevices",dev));
-        await deleteDoc(doc(db,"trialEmails",loc+"@gmail.com"));
+        const dev=trRow&&trRow.device;
+        await sb("DELETE","trial?uid=eq."+encodeURIComponent(p.uid),null,"return=minimal");
+        if(dev)await sb("DELETE","trial_devices?device=eq."+encodeURIComponent(dev),null,"return=minimal");
+        await sb("DELETE","trial_emails?email=eq."+encodeURIComponent(canon),null,"return=minimal");
         await log("trial_reset",p.appId+" "+p.email);toast("Trial reset");drawFound(p);
       }catch(e){toast("Failed: "+(e.code||e.message))}
     };
