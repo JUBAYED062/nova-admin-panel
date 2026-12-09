@@ -167,6 +167,8 @@ h2{font-size:16px;margin:0 0 6px}p.h{color:var(--mut);margin:0 0 6px;font-size:1
       <h2>App keys</h2>
       <div class="sw"><span>Key required to open the app<br><small class="pill">on = everyone (except you) must enter a key. Turn on only when you are ready.</small></span><input type="checkbox" id="kReq"></div>
       <button class="p" id="btnKReq">Save</button>
+      <div class="sw" style="margin-top:14px"><span>Free 12-hour trial on the key page<br><small class="pill">on = a NEW Gmail on a NEW phone (never used before) can start one free 12-hour entry from the key page. One time per Gmail and per phone. Run nova-trial.sql in Supabase first.</small></span><input type="checkbox" id="kTrial"></div>
+      <button class="p" id="btnKTrial">Save</button>
     </div>
     <div class="card">
       <h2>Make keys</h2>
@@ -402,6 +404,7 @@ function newKeyCode(){const a=new Uint32Array(16);crypto.getRandomValues(a);let 
 function showKey(c){return c.replace(/(.{4})(?=.)/g,"$1-")}
 async function loadKeys(){
   $("kReq").checked=cfg.key_required===true||cfg.key_required==="true";
+  $("kTrial").checked=cfg.trial_on===true||cfg.trial_on==="true";
   const box=$("kList");box.textContent="Loading…";
   try{
     const rows=await sb("GET","access_keys?select=code,days,note,status,device,uid,used_at,expires_at,created_at&order=created_at.desc&limit=300")||[];
@@ -453,6 +456,10 @@ $("btnKReq").onclick=async()=>{
   const on=$("kReq").checked;
   if(on&&!confirm("Turn ON? From now every user except you must enter a key to open Nova."))return;
   try{await saveCfg({key_required:on},"key_required",on?"on":"off");toast("Saved")}catch(e){toast("Failed: "+(e.code||e.message))}
+};
+$("btnKTrial").onclick=async()=>{
+  const on=$("kTrial").checked;
+  try{await saveCfg({trial_on:on},"trial_on",on?"on":"off");toast("Saved")}catch(e){toast("Failed: "+(e.code||e.message))}
 };
 $("btnKMake").onclick=async()=>{
   let days=Number($("kDays").value);if(!days)days=Number($("kCustom").value);
