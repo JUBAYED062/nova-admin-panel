@@ -182,6 +182,9 @@ h2{font-size:16px;margin:0 0 6px}p.h{color:var(--mut);margin:0 0 6px;font-size:1
       <div id="kNew"></div>
       <p class="h">A key works once, on one phone. Reinstalling or clearing data needs a new key. When a key's time ends it is removed automatically (every night).</p>
     </div>
+    <div class="card"><h2>Free trials</h2>
+      <p class="h">People on the free 6-hour key trial right now, with the time left. "Cut" ends the trial at once (the app closes for that person within about a minute). A cut trial still counts as used. Needs the updated nova-trial.sql in Supabase.</p>
+      <div id="kTrialList"><small>Loading…</small></div></div>
     <div class="card"><h2>Latest keys</h2><div id="kList"><small>Loading…</small></div></div>
   </section>
 
@@ -402,7 +405,45 @@ $("btnRs").onclick=async()=>{
 const KALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function newKeyCode(){const a=new Uint32Array(16);crypto.getRandomValues(a);let c="";for(let i=0;i<16;i++)c+=KALPHA[a[i]%32];return c}
 function showKey(c){return c.replace(/(.{4})(?=.)/g,"$1-")}
+async function loadTrials(){
+  const box=$("kTrialList");if(!box)return;box.textContent="Loading…";
+  try{
+    const rows=await sb("GET","key_trials?select=uid,dev,at,expires_at,cancelled&order=at.desc&limit=300")||[];
+    box.textContent="";
+    const now=Date.now();
+    const run=rows.filter(r=>Number(r.expires_at)>now&&!r.cancelled);
+    const ended=rows.length-run.length;
+    box.appendChild(el("div","Running now: "+run.length+" · ended or cut: "+ended+" · used in all: "+rows.length,"h"));
+    if(!run.length){box.appendChild(el("small","No free trial is running right now."));return}
+    const ids=[...new Set(run.map(r=>r.uid))];
+    let pf={},us={};
+    const inl="in.("+ids.map(x=>'"'+String(x).replace(/"/g,"")+'"').join(",")+")";
+    try{(await sb("GET","profiles?uid="+encodeURIComponent(inl)+"&select=uid,app_id,email")||[]).forEach(x=>pf[x.uid]=x)}catch(e){}
+    try{(await sb("GET","usage?uid="+encodeURIComponent(inl)+"&select=uid,device,android,country,version_name,last_seen")||[]).forEach(x=>us[x.uid]=x)}catch(e){}
+    const all=el("button","Cut ALL running trials","d");
+    all.onclick=async()=>{
+      if(!confirm("End the free trial of "+run.length+" people now?"))return;
+      try{for(const r of run){await sb("POST","rpc/trial_cancel",{p_uid:r.uid})}await log("trial_cut_all",String(run.length));toast("Done");loadTrials()}catch(e){toast("Failed: "+e.message)}
+    };
+    box.appendChild(all);
+    run.sort((a,b)=>Number(a.expires_at)-Number(b.expires_at)).forEach(r=>{
+      const d=el("div","","kc");d.style.cssText="border-top:1px solid #2a2f45;padding:10px 0";
+      const p=pf[r.uid],u=us[r.uid];
+      const info=[];
+      if(p){info.push("ID "+p.app_id);if(p.email)info.push(p.email)}else info.push("User "+String(r.uid).slice(0,8)+"…");
+      if(u){if(u.device)info.push(u.device);if(u.android)info.push("Android "+u.android);if(u.country)info.push(u.country);if(u.version_name)info.push("v"+u.version_name)}
+      d.appendChild(el("div",info.join(" · ")));
+      d.appendChild(el("small","Started "+fmt(r.at)+" · ends "+fmt(r.expires_at)+" · "+leftTxt(Number(r.expires_at)-now)+" left"));
+      const x=el("button","Cut this trial","d");x.onclick=async()=>{
+        if(!confirm("End this person's free trial now?\n"+(p&&p.email?p.email:r.uid)))return;
+        try{await sb("POST","rpc/trial_cancel",{p_uid:r.uid});await log("trial_cut",(p&&p.app_id)||String(r.uid).slice(0,8));toast("Trial cut");loadTrials()}catch(e){toast("Failed: "+e.message)}
+      };d.appendChild(x);
+      box.appendChild(d);
+    });
+  }catch(e){box.textContent="Failed: "+e.message+" (run the updated nova-trial.sql in Supabase)"}
+}
 async function loadKeys(){
+  loadTrials();
   $("kReq").checked=cfg.key_required===true||cfg.key_required==="true";
   $("kTrial").checked=cfg.trial_on===true||cfg.trial_on==="true";
   const box=$("kList");box.textContent="Loading…";
