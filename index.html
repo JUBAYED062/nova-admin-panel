@@ -360,7 +360,7 @@ function show(k){
 }
 
 // ---------- backup / restore ----------
-const BK=[["config","key"],["profiles","uid"],["pro","uid"],["trial","uid"],["trial_devices","device"],["trial_emails","email"],["bans","uid"],["usage","uid"],["access_keys","code"],["notices","id"],["versions","id"],["feedback","uid"],["admin_log","id"]];
+const BK=[["config","key"],["profiles","uid"],["pro","uid"],["plus","uid"],["app_builds","id"],["trial","uid"],["trial_devices","device"],["trial_emails","email"],["bans","uid"],["usage","uid"],["access_keys","code"],["notices","id"],["versions","id"],["feedback","uid"],["admin_log","id"]];
 $("btnBk").onclick=async()=>{
   const say=$("bkSay");$("btnBk").disabled=true;
   try{
@@ -897,6 +897,8 @@ async function drawFound(p){
   const box=$("prFound");box.replaceChildren();
   let until=0,sbFound=false,proPlan="";
   try{const r=await sb("GET","pro?uid=eq."+encodeURIComponent(p.uid)+"&select=until_ms,plan");if(r&&r.length){until=Number(r[0].until_ms)||0;proPlan=r[0].plan||"";sbFound=true}}catch(e){console.log(e)}
+  let plusUntil=0;
+  try{const r=await sb("GET","plus?uid=eq."+encodeURIComponent(p.uid)+"&select=until_ms");if(r&&r.length)plusUntil=Number(r[0].until_ms)||0}catch(e){console.log(e);toast("Pro Plus table not found: run nova-plus-builds.sql first")}
   if(!sbFound){try{const pd=await getDoc(doc(db,"pro",p.uid));if(pd.exists())until=Number(pd.data().until)||0}catch(e){console.log(e)}}
   // Free trial record (Supabase). If this account has none, check whether its Gmail was already used by another account.
   let trRow=null,trMail=null,trWhy="";
@@ -945,6 +947,42 @@ async function drawFound(p){
       try{await takePro(p.uid,p.email,p.appId);await log("pro_take",p.appId+" "+p.email);toast("Pro taken away");drawFound(p);loadPro()}catch(e){toast("Failed: "+(e.code||e.message))}
     };
     c.appendChild(take);
+  }
+  // ---- Pro Plus (includes Pro; real app maker 5 a day) ----
+  {
+    const pActive=plusUntil>Date.now();
+    c.appendChild(el("hr"));
+    c.appendChild(el("small",pActive?"Pro Plus now · "+leftTxt(plusUntil-Date.now())+" left · ends "+fmt(plusUntil):"No Pro Plus right now"));
+    const prow=el("div","","row");
+    const psel=el("select");
+    [["30","1 month (30 days) · 299 BDT"],["90","3 months (90 days) · 599 BDT"],["365","1 year (365 days) · 999 BDT"],["custom","Custom days…"]].forEach(([v,t])=>{const o=el("option",t);o.value=v;psel.appendChild(o)});
+    const pcd=el("input");pcd.type="number";pcd.min="1";pcd.placeholder="days";pcd.className="hide";
+    psel.onchange=()=>pcd.classList.toggle("hide",psel.value!=="custom");
+    const pdv=el("div");pdv.append(el("label","Pro Plus: how long"),psel,pcd);prow.appendChild(pdv);c.appendChild(prow);
+    const pgive=el("button",pActive?"Give / extend Pro Plus":"Give Pro Plus","p");
+    pgive.onclick=async()=>{
+      const days=psel.value==="custom"?parseInt(pcd.value,10):parseInt(psel.value,10);
+      if(!days||days<1||days>3650){toast("Enter the number of days");return}
+      const base=pActive?plusUntil:Date.now();
+      const end=base+days*86400000;
+      if(!confirm("Give "+days+" days of PRO PLUS to\n"+p.email+"\nID "+p.appId+"\nEnds: "+fmt(end)))return;
+      try{
+        await sb("POST","plus?on_conflict=uid",[{uid:p.uid,until_ms:end,plan:days+" days",email:p.email||"",app_id:p.appId||"",updated_at:Date.now()}],"resolution=merge-duplicates,return=minimal");
+        await log("plus_give",p.appId+" "+p.email+" +"+days+"d");toast("Pro Plus given");drawFound(p);
+      }catch(e){toast("Failed: "+(e.code||e.message))}
+    };
+    c.appendChild(pgive);
+    if(pActive){
+      const ptake=el("button","Take Pro Plus away now","d");
+      ptake.onclick=async()=>{
+        if(!confirm("Take Pro Plus away from\n"+p.email+"\nID "+p.appId+"?"))return;
+        try{
+          await sb("POST","plus?on_conflict=uid",[{uid:p.uid,until_ms:0,plan:"taken",email:p.email||"",app_id:p.appId||"",updated_at:Date.now()}],"resolution=merge-duplicates,return=minimal");
+          await log("plus_take",p.appId+" "+p.email);toast("Pro Plus taken away");drawFound(p);
+        }catch(e){toast("Failed: "+(e.code||e.message))}
+      };
+      c.appendChild(ptake);
+    }
   }
   if(trRow||trMail){
     const rs=el("button","Reset free trial","s");
