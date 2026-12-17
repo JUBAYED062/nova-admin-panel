@@ -156,8 +156,8 @@ h2{font-size:16px;margin:0 0 6px}p.h{color:var(--mut);margin:0 0 6px;font-size:1
       <div id="prFound" style="margin-top:12px"></div>
     </div>
     <div class="card">
-      <h2>Pro and free trial</h2>
-      <p class="h">Real Pro (given by you) and people on the 24 hour free trial, with the time left for each. You can take real Pro away before the time is over.</p>
+      <h2>Pro, Pro Plus and free trial</h2>
+      <p class="h">Real Pro (given by you) and people on the 24 hour free trial, with the time left for each. Tap "Real Pro" or "Real Pro Plus" to switch the list. You can take Pro or Pro Plus away before the time is over; the app notices within seconds.</p>
       <div id="prList"><small>Loading…</small></div>
     </div>
   </section>
@@ -892,6 +892,10 @@ async function takePro(uid,email,appId){
   await sb("POST","pro?on_conflict=uid",[{uid,until_ms:0,plan:"taken",email:email||"",app_id:appId||"",updated_at:Date.now()}],"resolution=merge-duplicates,return=minimal");
   try{await deleteDoc(doc(db,"pro",uid))}catch(e){console.log(e)}
 }
+let proTab=0; // 0 = Real Pro list, 1 = Real Pro Plus list
+async function takePlus(uid,email,appId){
+  await sb("POST","plus?on_conflict=uid",[{uid,until_ms:0,plan:"taken",email:email||"",app_id:appId||"",updated_at:Date.now()}],"resolution=merge-duplicates,return=minimal");
+}
 let proCopied=true; // old Firebase Pro list was already copied; no Firebase reads here any more
 async function drawFound(p){
   const box=$("prFound");box.replaceChildren();
@@ -1028,9 +1032,18 @@ async function loadPro(){
       if(st&&end>Date.now())trials.push({uid:d.id,end:end,start:st});
     });
     trials.sort((a,b)=>a.end-b.end);
-    const h1=el("h3","Real Pro: "+rows.length+" "+(rows.length===1?"person":"people"));h1.style.margin="4px 0 8px";box.appendChild(h1);
-    if(!rows.length)box.appendChild(el("small","No one has Pro right now."));
-    rows.forEach(x=>{
+    let plusRows=[];
+    try{const pr=await sb("GET","plus?select=uid,until_ms,plan,email,app_id");(pr||[]).forEach(r=>{const u=Number(r.until_ms)||0;if(u>Date.now())plusRows.push({uid:r.uid,until:u,plan:r.plan,email:r.email,appId:r.app_id})});plusRows.sort((a,b)=>a.until-b.until)}catch(e){console.log(e)}
+    const hb=el("div");hb.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px";
+    const bPro=el("button","Real Pro: "+rows.length+" "+(rows.length===1?"person":"people"),proTab===0?"p":"s");
+    const bPlus=el("button","Real Pro Plus: "+plusRows.length+" "+(plusRows.length===1?"person":"people"),proTab===1?"p":"s");
+    bPro.style.margin="0";bPlus.style.margin="0";
+    bPro.onclick=()=>{proTab=0;loadPro()};bPlus.onclick=()=>{proTab=1;loadPro()};
+    hb.append(bPro,bPlus);box.appendChild(hb);
+    const shown=proTab===1?plusRows:rows;
+    const tierName=proTab===1?"Pro Plus":"Pro";
+    if(!shown.length)box.appendChild(el("small","No one has "+tierName+" right now."));
+    shown.forEach(x=>{
       const p=prof[x.uid]||{},i=el("div",null,"item");
       i.appendChild(el("b",p.email||x.email||x.uid));i.appendChild(el("br"));
       const idl=el("span","ID: "+(p.appId||x.appId||"?"));idl.style.cssText="user-select:all;font-weight:600";i.appendChild(idl);i.appendChild(el("br"));
@@ -1038,8 +1051,8 @@ async function loadPro(){
       const r=el("div");
       const t=el("button","Take away","d");
       t.onclick=async()=>{
-        if(!confirm("Take Pro away from "+(p.email||x.uid)+"?"))return;
-        try{await takePro(x.uid,p.email||x.email||"",p.appId||x.appId||"");await log("pro_take",(p.appId||"")+" "+(p.email||x.uid));toast("Pro taken away");loadPro()}catch(e){toast("Failed: "+(e.code||e.message))}
+        if(!confirm("Take "+tierName+" away from "+(p.email||x.uid)+"?"))return;
+        try{await (proTab===1?takePlus:takePro)(x.uid,p.email||x.email||"",p.appId||x.appId||"");await log(proTab===1?"plus_take":"pro_take",(p.appId||"")+" "+(p.email||x.uid));toast(tierName+" taken away");loadPro()}catch(e){toast("Failed: "+(e.code||e.message))}
       };
       r.appendChild(t);i.appendChild(r);box.appendChild(i);
     });
