@@ -156,6 +156,17 @@ h2{font-size:16px;margin:0 0 6px}p.h{color:var(--mut);margin:0 0 6px;font-size:1
       <div id="prFound" style="margin-top:12px"></div>
     </div>
     <div class="card">
+      <h2>Free Pro / Pro Plus for everyone</h2>
+      <p class="h">Gives EVERYONE free Pro or Pro Plus for the time you choose, starting now. People who already have real Pro / Pro Plus: their own time stands still while this runs (nothing is used up) and continues after. Key time keeps running as normal; with "Key required" on, people still need a key (or real Pro) to enter. App users get it within minutes after opening the app. Pro Plus App Maker builds still need a real Pro Plus.</p>
+      <div class="row">
+        <div><label>Plan</label><select id="promoPlan"><option value="P">Pro</option><option value="L">Pro Plus (includes Pro)</option></select></div>
+        <div><label>How long</label><input id="promoNum" type="number" min="1" max="999" value="2"></div>
+        <div><label>Unit</label><select id="promoUnit"><option value="d">days</option><option value="h">hours</option></select></div>
+      </div>
+      <button class="p" id="btnPromoStart">Start free time for everyone</button>
+      <div id="promoBox" style="margin-top:12px"></div>
+    </div>
+    <div class="card">
       <h2>Pro, Pro Plus and free trial</h2>
       <p class="h">Real Pro (given by you) and people on the 24 hour free trial, with the time left for each. Tap "Real Pro" or "Real Pro Plus" to switch the list. You can take Pro or Pro Plus away before the time is over; the app notices within seconds.</p>
       <div id="prList"><small>Loading…</small></div>
@@ -1004,7 +1015,39 @@ async function drawFound(p){
   }
   box.appendChild(c);
 }
+
+function promoParse(){return String(cfg.promos||"").split(";").map(x=>x.trim().split(":")).filter(f=>f.length===3).map(f=>({plus:f[0]==="L",s:Number(f[1]),e:Number(f[2])})).filter(p=>p.s>0&&p.e>p.s)}
+function promoStr(a){return a.map(p=>(p.plus?"L":"P")+":"+p.s+":"+p.e).join(";")}
+function promoDraw(){
+  const box=$("promoBox");if(!box)return;box.textContent="";
+  const now=Date.now(),list=promoParse(),run=list.filter(p=>p.s<=now&&now<p.e);
+  if(run.length){
+    run.forEach(p=>box.appendChild(el("div",(p.plus?"Pro Plus":"Pro")+" is FREE for everyone now · "+leftTxt(p.e-now)+" left · ends "+fmt(p.e),"h")));
+    const st=el("button","Stop free time now","d");
+    st.onclick=async()=>{
+      if(!confirm("Stop the free time for everyone now?"))return;
+      const t=Date.now();
+      const a=promoParse().map(p=>(p.s<=t&&t<p.e)?{plus:p.plus,s:p.s,e:t}:p);
+      try{await saveCfg({promos:promoStr(a)},"promo_stop","");toast("Stopped");promoDraw()}catch(e){toast("Failed: "+(e.code||e.message))}
+    };
+    box.appendChild(st);
+  }else box.appendChild(el("small","No free time is running for everyone."));
+  const past=list.filter(p=>p.e<=now).slice(-5).reverse();
+  if(past.length){box.appendChild(el("div","Earlier:","h"));past.forEach(p=>box.appendChild(el("small",(p.plus?"Pro Plus":"Pro")+" · "+fmt(p.s)+" to "+fmt(p.e)+"  ")))}
+}
+$("btnPromoStart").onclick=async()=>{
+  const now=Date.now(),list=promoParse();
+  if(list.some(p=>p.s<=now&&now<p.e)){toast("A free time is already running. Stop it first.");return}
+  const n=Number($("promoNum").value),unit=$("promoUnit").value,plus=$("promoPlan").value==="L";
+  if(!(n>=1)){toast("Enter how long");return}
+  const ms=n*(unit==="h"?3600000:86400000);
+  if(ms>30*86400000){toast("Maximum is 30 days");return}
+  if(!confirm("Give EVERYONE free "+(plus?"Pro Plus":"Pro")+" for "+n+" "+(unit==="h"?"hours":"days")+", starting now?"))return;
+  const a=list.concat([{plus:plus,s:now,e:now+ms}]).slice(-12);
+  try{await saveCfg({promos:promoStr(a)},"promo_start",(plus?"L ":"P ")+n+unit);toast("Started");promoDraw()}catch(e){toast("Failed: "+(e.code||e.message))}
+};
 async function loadPro(){
+  promoDraw();
   const box=$("prList");box.replaceChildren(el("small","Loading…"));
   try{
     // Pro list: Supabase. The first time, Pro people that exist only in Firebase are copied over.
