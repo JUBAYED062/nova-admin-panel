@@ -51,6 +51,12 @@ h2{font-size:16px;margin:0 0 6px}p.h{color:var(--mut);margin:0 0 6px;font-size:1
 <nav id="nav"></nav>
 <main>
   <section id="t-dash">
+    <div class="card" style="margin-bottom:14px">
+      <h2>Online now</h2>
+      <p class="h">Who has the app open right now. Each phone with the newest app sends a small "I am here" note every 4 minutes while the app is open, so this fills up as people update. Tap Refresh to look again.</p>
+      <button class="p" id="btnOnline" style="margin:0 0 10px 0">Refresh</button>
+      <div id="onlineBox"><small>Tap Refresh</small></div>
+    </div>
     <div class="grid" id="stats"></div>
     <div class="card" style="margin-top:14px"><h2>App versions in use</h2><div id="verTable"><small>Loading…</small></div></div>
     <div class="card"><h2>New users per day (last 14 days)</h2><div id="chNew"><small>Loading…</small></div></div>
@@ -605,6 +611,32 @@ function drawStats(rows){
 
 // ---------- dashboard ----------
 function stat(label,val,cls){const d=el("div",null,"stat");d.appendChild(el("span",label));const b=el("b",val);if(cls)b.className=cls;d.appendChild(b);return d}
+
+async function onlineLoad(){
+  const box=$("onlineBox");if(!box)return;box.textContent="Loading…";
+  try{
+    const now=Date.now();
+    const rows=await sb("GET","usage?last_seen=gte."+(now-864e5)+"&select=uid,device,android,country,version_name,last_seen&order=last_seen.desc&limit=1000")||[];
+    const ago=r=>now-Number(r.last_seen);
+    const n6=rows.filter(r=>ago(r)<=6*60000),n30=rows.filter(r=>ago(r)<=30*60000);
+    box.textContent="";
+    const g=el("div","","grid");
+    g.append(stat("Online now (6 min)",String(n6.length),n6.length?"ok":""),stat("Last 30 minutes",String(n30.length)),stat("Last 24 hours",String(rows.length)));
+    box.appendChild(g);
+    if(!n6.length){box.appendChild(el("small","Nobody is online right now (or they have not updated to the newest app yet)."));return}
+    let pf={};
+    const top=n6.slice(0,60);
+    const inl="in.("+top.map(r=>'"'+String(r.uid).replace(/"/g,"")+'"').join(",")+")";
+    try{(await sb("GET","profiles?uid="+encodeURIComponent(inl)+"&select=uid,app_id,email")||[]).forEach(x=>pf[x.uid]=x)}catch(e){}
+    top.forEach(r=>{
+      const p=pf[r.uid]||{};
+      const m=Math.max(0,Math.round(ago(r)/60000));
+      box.appendChild(el("div",(p.email||p.app_id||String(r.uid).slice(0,8))+" · "+(r.device||"?")+" · v"+(r.version_name||"?")+" · "+(r.country||"?").toUpperCase()+" · "+(m<1?"now":m+" min ago"),"h"));
+    });
+    if(n6.length>top.length)box.appendChild(el("small","…and "+(n6.length-top.length)+" more"));
+  }catch(e){box.textContent="Failed: "+(e.code||e.message)}
+}
+$("btnOnline").onclick=onlineLoad;
 async function loadDash(){
   await loadCfg();
   const st=$("stats");st.replaceChildren();
